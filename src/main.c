@@ -5,15 +5,17 @@
 #define WINDOW_WIDTH 1024
 #define WINDOW_HEIGHT 512
 #define PI 3.1415926535
-#define P2 PI / 2
-#define P3 3 * PI / 2
-#define DR 0.0174533 // one degree in radians
+#define FOV (PI / 3) // 60 degrees
+#define NUM_RAYS 60
 float px, py, pdx, pdy, pa;
 
 float boxPosX = 0.0f, boxPosY = 0.0f;
 float px = 300, py = 300;
 
 int mapX = 8, mapY = 8, mapS = 64;
+
+// Set when the picture may have changed; display() only draws when it is set
+int needsRedraw = 1;
 
 int map[] =
     {
@@ -84,181 +86,95 @@ int map[] =
 
 };
 
-float dist(float ax, float ay, float bx, float by, float ang)
-{
-
-    return (sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)));
-}
-
 void drawRays3D()
 {
-    int r, mx, my, mp, dof;
-    float rx, ry, ra, xo, yo, disT;
-    ra = pa;
+    int r, step;
+    int rayX[NUM_RAYS], rayY[NUM_RAYS], wallTop[NUM_RAYS], wallBottom[NUM_RAYS];
+    float faceX = cos(pa), faceY = sin(pa);
+    float screenEdge = tan(FOV / 2);
+    int startX = floor(px / mapS), startY = floor(py / mapS);
 
-    ra = pa - DR * 30;
-    if (ra < 0)
+    for (r = 0; r < NUM_RAYS; r++)
     {
-        ra += 2 * PI;
-    }
+        // Each ray points one unit ahead plus some amount sideways, spaced evenly
+        // across the screen from -screenEdge to +screenEdge so flat walls stay flat
+        float side = ((r + 0.5f) * 2 / NUM_RAYS - 1) * screenEdge;
+        float dirX = faceX - faceY * side;
+        float dirY = faceY + faceX * side;
 
-    if (ra > 2 * PI)
-    {
-        ra -= 2 * PI;
-    }
+        // Distance to the next vertical and horizontal grid line, and between lines.
+        // A ray parallel to the lines never reaches one.
+        int tileX = startX, tileY = startY;
+        float gapX = dirX == 0 ? INFINITY : mapS / fabs(dirX);
+        float gapY = dirY == 0 ? INFINITY : mapS / fabs(dirY);
+        float nextX = dirX == 0 ? INFINITY : ((tileX + (dirX > 0)) * mapS - px) / dirX;
+        float nextY = dirY == 0 ? INFINITY : ((tileY + (dirY > 0)) * mapS - py) / dirY;
 
-    for (r = 0; r < 60; r++)
-    {
-        // Horizontal Line Check
-        dof = 0;
-        float disH = 100000000, hx = px, hy = py;
-        float aTan = -1 / tan(ra);
-        if (ra > PI)
-        { // looking down
-            ry = (((int)py >> 6) << 6) - 0.0001;
-            rx = (py - ry) * aTan + px;
-            yo = -64;
-            xo = -yo * aTan;
-        }
-        if (ra < PI)
-        { // looking up
-            ry = (((int)py >> 6) << 6) + 64;
-            rx = (py - ry) * aTan + px;
-            yo = 64;
-            xo = -yo * aTan;
-        }
-        if (ra == 0 || ra == PI) // looking left or right
+        // Walk from tile to tile until the ray enters a wall. The ray moves one unit
+        // ahead per unit of distance, so distance needs no fisheye correction.
+        float distance = 0;
+        int hit = 0;
+        for (step = 0; step < mapX + mapY && !hit; step++)
         {
-            rx = px;
-            ry = py;
-            dof = 8;
-        }
-
-        while (dof < 8)
-        {
-            mx = (int)rx >> 6;
-            my = (int)ry >> 6;
-            mp = my * mapX + mx;
-            if (mp > 0 && mp < mapX * mapY && map[mp] == 1)
+            if (nextX < nextY)
             {
-
-                hx = rx;
-                hy = ry;
-                disH = dist(px, py, hx, hy, ra);
-                dof = 8;
+                distance = nextX;
+                nextX += gapX;
+                tileX += dirX > 0 ? 1 : -1;
             }
             else
             {
-                rx += xo;
-                ry += yo;
-                dof += 1;
+                distance = nextY;
+                nextY += gapY;
+                tileY += dirY > 0 ? 1 : -1;
             }
-        }
-        // Vertical Line Check
-
-        dof = 0;
-        float disV = 100000000, vx = px, vy = py;
-        float nTan = -tan(ra);
-        if (ra > P2 && ra < P3)
-        { // looking down
-            rx = (((int)px >> 6) << 6) - 0.0001;
-            ry = (px - rx) * nTan + py;
-            xo = -64;
-            yo = -xo * nTan;
-        }
-        if (ra < P2 || ra > P3)
-        { // looking up
-            rx = (((int)px >> 6) << 6) + 64;
-            ry = (px - rx) * nTan + py;
-            xo = 64;
-            yo = -xo * nTan;
-        }
-        if (ra == 0 || ra == PI) // looking left or right
-        {
-            rx = px;
-            ry = py;
-            dof = 8;
+            hit = tileX >= 0 && tileX < mapX && tileY >= 0 && tileY < mapY && map[tileY * mapX + tileX] == 1;
         }
 
-        while (dof < 8)
-        {
-            mx = (int)rx >> 6;
-            my = (int)ry >> 6;
-            mp = my * mapX + mx;
-            if (mp > 0 && mp < mapX * mapY && map[mp] == 1)
-            {
-
-                vx = rx;
-                vy = ry;
-                disV = dist(px, py, vx, vy, ra);
-                dof = 8;
-            }
-            else
-            {
-                rx += xo;
-                ry += yo;
-                dof += 1;
-            }
-        }
-        if (disV < disH)
-        {
-            rx = vx;
-            ry = vy;
-            disT = disV;
-        }
-        if (disV > disH)
-        {
-            rx = hx;
-            ry = hy;
-            disT = disH;
-        }
-        glColor3f(1, 0, 0);
-        glLineWidth(3);
-        glBegin(GL_LINES);
-        glVertex2i(px, py);
-        glVertex2i(rx, ry);
-        glEnd();
+        rayX[r] = px + dirX * distance;
+        rayY[r] = py + dirY * distance;
 
         //Draw 3D Walls
 
-        float ca = pa - ra;
-        if(ca < 0)
-        {
-            ca += 2*PI;
-        }
-        if(ca > 2 * PI)
-        {
-            ca-=2*PI;
-        }
-        disT = disT*cos(ca); //fisheye fix
-
-        float lineH = (mapS * 320) / disT;
-        if(lineH > 320)
-            lineH = 320;
+        float lineH = 0;
+        if (hit)
+            lineH = distance > mapS ? (mapS * 320) / distance : 320;
         float lineO = 160 - lineH/2;
-        
 
-        glLineWidth(8);
-        glBegin(GL_LINES);
-        glVertex2i(r*8+530, lineO);
-        glVertex2i(r*8+530, lineH + lineO);
-        glEnd();
-
-
-
-
-
-        ra += DR;
-        if (ra < 0)
-        {
-            ra += 2 * PI;
-        }
-
-        if (ra > 2 * PI)
-        {
-            ra -= 2 * PI;
-        }
+        wallTop[r] = lineO;
+        wallBottom[r] = lineH + lineO;
     }
+
+    // Changing the line width between lines forces a separate draw for each one,
+    // so draw all the rays together and then all the walls
+    glColor3f(1, 0, 0);
+    glLineWidth(3);
+    glBegin(GL_LINES);
+    for (r = 0; r < NUM_RAYS; r++)
+    {
+        glVertex2i(px, py);
+        glVertex2i(rayX[r], rayY[r]);
+    }
+    glEnd();
+
+    glLineWidth(8);
+    glBegin(GL_LINES);
+    for (r = 0; r < NUM_RAYS; r++)
+    {
+        glVertex2i(r*8+530, wallTop[r]);
+        glVertex2i(r*8+530, wallBottom[r]);
+    }
+    glEnd();
+}
+
+void refreshCallback(GLFWwindow *window)
+{
+    needsRedraw = 1;
+}
+
+void framebufferSizeCallback(GLFWwindow *window, int width, int height)
+{
+    needsRedraw = 1;
 }
 
 void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods)
@@ -267,6 +183,7 @@ void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods
 
     if (action == GLFW_PRESS || action == GLFW_REPEAT)
     {
+        needsRedraw = 1;
         switch (key)
         {
         case GLFW_KEY_A:
@@ -318,6 +235,7 @@ void drawMap2D()
 {
     int x, y, xo, yo;
 
+    glBegin(GL_QUADS);
     for (y = 0; y < mapY; y++)
     {
         for (x = 0; x < mapX; x++)
@@ -332,14 +250,13 @@ void drawMap2D()
             }
             xo = x * mapS;
             yo = y * mapS;
-            glBegin(GL_QUADS);
             glVertex2f(xo + 1, yo + 1);
             glVertex2f(xo + 1, yo + mapS - 1);
             glVertex2f(xo + mapS - 1, yo + mapS - 1);
             glVertex2f(xo + mapS - 1, yo + 1);
-            glEnd();
         }
     }
+    glEnd();
 }
 
 int display(GLFWwindow *window)
@@ -357,6 +274,8 @@ int display(GLFWwindow *window)
     }
 
     glfwSetKeyCallback(window, keyCallback);
+    glfwSetWindowRefreshCallback(window, refreshCallback);
+    glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
 
     int window_width = 1024, window_height = 512;
 
@@ -367,19 +286,26 @@ int display(GLFWwindow *window)
     glOrtho(0, window_width, window_height, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
 
+    glClearColor(0.3, 0.3, 0.3, 0);
+
     while (!glfwWindowShouldClose(window))
     {
-        glClear(GL_COLOR_BUFFER_BIT);
-        glClearColor(0.3, 0.3, 0.3, 0);
+        if (needsRedraw)
+        {
+            needsRedraw = 0;
+            glClear(GL_COLOR_BUFFER_BIT);
 
-        glLoadIdentity();
+            glLoadIdentity();
 
-        drawMap2D();
-        drawPlayer();
-        drawRays3D();
+            drawMap2D();
+            drawPlayer();
+            drawRays3D();
 
-        glfwSwapBuffers(window);
-        glfwPollEvents();
+            glfwSwapBuffers(window);
+        }
+
+        // Sleep until there is input instead of redrawing an unchanged picture
+        glfwWaitEvents();
     }
 
     return 0;
